@@ -28,7 +28,7 @@
 extern bool check_application_name(char **newval, void **extra,
 								   GucSource source);
 extern void assign_application_name(const char *newval, void *extra);
-extern const char *show_archive_command(void);
+extern const char *show_archive_command(bool use_units);
 extern bool check_autovacuum_work_mem(int *newval, void **extra,
 									  GucSource source);
 extern bool check_vacuum_buffer_usage_limit(int *newval, void **extra,
@@ -60,11 +60,11 @@ extern bool check_default_text_search_config(char **newval, void **extra, GucSou
 extern void assign_default_text_search_config(const char *newval, void *extra);
 extern bool check_default_with_oids(bool *newval, void **extra,
 									GucSource source);
-extern const char *show_effective_wal_level(void);
+extern const char *show_effective_wal_level(bool use_units);
 extern bool check_huge_page_size(int *newval, void **extra, GucSource source);
 extern void assign_io_method(int newval, void *extra);
 extern bool check_io_max_concurrency(int *newval, void **extra, GucSource source);
-extern const char *show_in_hot_standby(void);
+extern const char *show_in_hot_standby(bool use_units);
 extern bool check_locale_messages(char **newval, void **extra, GucSource source);
 extern void assign_locale_messages(const char *newval, void *extra);
 extern bool check_locale_monetary(char **newval, void **extra, GucSource source);
@@ -79,7 +79,7 @@ extern void assign_log_destination(const char *newval, void *extra);
 extern bool check_log_stats(bool *newval, void **extra, GucSource source);
 extern bool check_log_timezone(char **newval, void **extra, GucSource source);
 extern void assign_log_timezone(const char *newval, void *extra);
-extern const char *show_log_timezone(void);
+extern const char *show_log_timezone(bool use_units);
 extern void assign_maintenance_io_concurrency(int newval, void *extra);
 extern void assign_io_max_combine_limit(int newval, void *extra);
 extern void assign_io_combine_limit(int newval, void *extra);
@@ -97,7 +97,7 @@ extern bool check_primary_slot_name(char **newval, void **extra,
 									GucSource source);
 extern bool check_random_seed(double *newval, void **extra, GucSource source);
 extern void assign_random_seed(double newval, void *extra);
-extern const char *show_random_seed(void);
+extern const char *show_random_seed(bool use_units);
 extern bool check_recovery_prefetch(int *new_value, void **extra,
 									GucSource source);
 extern void assign_recovery_prefetch(int new_value, void *extra);
@@ -118,7 +118,7 @@ extern bool check_recovery_target_xid(char **newval, void **extra,
 extern void assign_recovery_target_xid(const char *newval, void *extra);
 extern bool check_role(char **newval, void **extra, GucSource source);
 extern void assign_role(const char *newval, void *extra);
-extern const char *show_role(void);
+extern const char *show_role(bool use_units);
 extern bool check_restrict_nonsystem_relation_kind(char **newval, void **extra,
 												   GucSource source);
 extern void assign_restrict_nonsystem_relation_kind(const char *newval, void *extra);
@@ -143,26 +143,26 @@ extern void assign_synchronous_commit(int newval, void *extra);
 extern void assign_syslog_facility(int newval, void *extra);
 extern void assign_syslog_ident(const char *newval, void *extra);
 extern void assign_tcp_keepalives_count(int newval, void *extra);
-extern const char *show_tcp_keepalives_count(void);
+extern const char *show_tcp_keepalives_count(bool use_units);
 extern void assign_tcp_keepalives_idle(int newval, void *extra);
-extern const char *show_tcp_keepalives_idle(void);
+extern const char *show_tcp_keepalives_idle(bool use_units);
 extern void assign_tcp_keepalives_interval(int newval, void *extra);
-extern const char *show_tcp_keepalives_interval(void);
+extern const char *show_tcp_keepalives_interval(bool use_units);
 extern void assign_tcp_user_timeout(int newval, void *extra);
-extern const char *show_tcp_user_timeout(void);
+extern const char *show_tcp_user_timeout(bool use_units);
 extern bool check_temp_buffers(int *newval, void **extra, GucSource source);
 extern bool check_temp_tablespaces(char **newval, void **extra,
 								   GucSource source);
 extern void assign_temp_tablespaces(const char *newval, void *extra);
 extern bool check_timezone(char **newval, void **extra, GucSource source);
 extern void assign_timezone(const char *newval, void *extra);
-extern const char *show_timezone(void);
+extern const char *show_timezone(bool use_units);
 extern bool check_timezone_abbreviations(char **newval, void **extra,
 										 GucSource source);
 extern void assign_timezone_abbreviations(const char *newval, void *extra);
 extern void assign_timing_clock_source(int newval, void *extra);
 extern bool check_timing_clock_source(int *newval, void **extra, GucSource source);
-extern const char *show_timing_clock_source(void);
+extern const char *show_timing_clock_source(bool use_units);
 extern bool check_transaction_buffers(int *newval, void **extra, GucSource source);
 extern bool check_transaction_deferrable(bool *newval, void **extra, GucSource source);
 extern bool check_transaction_isolation(int *newval, void **extra, GucSource source);
