@@ -842,7 +842,7 @@ read_stream_begin_impl(int flags,
 	max_pinned_buffers = Min(strategy_pin_limit, max_pinned_buffers);
 
 	/*
-	 * Also limit our queue to the maximum number of pins we could ever be
+	 * Also limit our queue to the maximum number of pins we are currently
 	 * allowed to acquire according to the buffer manager.  We may not really
 	 * be able to use them all due to other pins held by this backend, but
 	 * we'll check that later in read_stream_start_pending_read().

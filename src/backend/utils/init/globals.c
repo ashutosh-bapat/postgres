@@ -142,6 +142,11 @@ int			max_parallel_maintenance_workers = 2;
  * register background workers.
  */
 int			NBuffersGUC = 16384;
+#ifdef EXEC_BACKEND
+/* Value of NBuffersGUC at server startup */
+int			NBuffersGUCOriginal = 0;
+#endif
+int			MaxNBuffers = -1;
 int			MaxConnections = 100;
 int			max_worker_processes = 8;
 int			max_parallel_workers = 8;

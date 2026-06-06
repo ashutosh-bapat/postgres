@@ -613,6 +613,56 @@ InitializeFastPathLocks(void)
 }
 
 /*
+ * Initialize MaxNBuffers variable with validation.
+ *
+ * This must be called after GUCs have been loaded but before shared memory size
+ * is determined.
+ *
+ * Since MaxNBuffers limits the size of the buffer pool, it must be at least as
+ * much as NBuffersGUC. If MaxNBuffers is -1 (default), set it to NBuffersGUC.
+ * Otherwise, validate that MaxNBuffers is not less than NBuffersGUC.
+ */
+void
+InitializeMaxNBuffers(void)
+{
+	if (MaxNBuffers == -1)		/* default/boot value */
+	{
+		char		buf[32];
+
+		snprintf(buf, sizeof(buf), "%d", NBuffersGUC);
+		SetConfigOption("max_shared_buffers", buf, PGC_POSTMASTER,
+						PGC_S_DYNAMIC_DEFAULT);
+
+		/*
+		 * We prefer to report this value's source as PGC_S_DYNAMIC_DEFAULT.
+		 * However, if the DBA explicitly set max_shared_buffers = -1, then
+		 * PGC_S_DYNAMIC_DEFAULT will fail to override that and we must force
+		 * the matter with PGC_S_OVERRIDE.
+		 */
+		if (MaxNBuffers == -1)	/* failed to apply it? */
+			SetConfigOption("max_shared_buffers", buf, PGC_POSTMASTER,
+							PGC_S_OVERRIDE);
+	}
+	else
+	{
+		if (MaxNBuffers < NBuffersGUC)
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("max_shared_buffers (%d) cannot be less than current shared_buffers (%d)",
+							MaxNBuffers, NBuffersGUC),
+					 errhint("Increase max_shared_buffers or decrease shared_buffers.")));
+		}
+	}
+
+	Assert(MaxNBuffers > 0);
+
+#ifdef EXEC_BACKEND
+	NBuffersGUCOriginal = NBuffersGUC;
+#endif
+}
+
+/*
  * Early initialization of a backend (either standalone or under postmaster).
  * This happens even before InitPostgres.
  *
@@ -770,10 +820,12 @@ InitPostgres(const char *in_dbname, Oid dboid,
 	SharedInvalBackendInit(false);
 
 	/*
-	 * Prevent consuming interrupts between setting ProcSignalInit and setting
-	 * the initial local data checksum value.  If a barrier is emitted, and
-	 * absorbed, before local cached state is initialized the state transition
-	 * can be invalid.
+	 * Prevent consuming interrupts between ProcSignalInit() and the
+	 * initialization of state that is kept in sync with shared memory via
+	 * procsignal-based barriers (currently the data_checksum_version cache
+	 * and the local NBuffers/activeNBuffers cache).  If a barrier is emitted,
+	 * and absorbed, before that local cached state is initialized the state
+	 * transition can be invalid.
 	 */
 	HOLD_INTERRUPTS();
 
@@ -804,6 +856,15 @@ InitPostgres(const char *in_dbname, Oid dboid,
 	 * ProcSignalInit() so as not to miss a barrier for protection change.
 	 */
 	ShmemProtectResizableStructs();
+
+	/*
+	 * Pick up the current buffer pool size, which might have been changed by
+	 * an online resize after the postmaster started or after this process
+	 * forked. This must run after ProcSignalInit() so as not to miss a resize
+	 * barrier, and after the protections are refreshed so that it can safely
+	 * access the resizable buffer manager structures, if required.
+	 */
+	BufferManagerInitProc();
 
 	RESUME_INTERRUPTS();
 

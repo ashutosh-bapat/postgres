@@ -116,6 +116,7 @@ typedef struct
 	bool		query_id_enabled;
 	int			max_safe_fds;
 	int			MaxBackends;
+	int			NBuffersGUCOriginal;
 	int			num_pmchild_slots;
 #ifdef WIN32
 	HANDLE		PostmasterHandle;
@@ -751,6 +752,7 @@ save_backend_variables(BackendParameters *param,
 	param->max_safe_fds = max_safe_fds;
 
 	param->MaxBackends = MaxBackends;
+	param->NBuffersGUCOriginal = NBuffersGUCOriginal;
 	param->num_pmchild_slots = num_pmchild_slots;
 
 	param->timing_tsc_frequency_khz = timing_tsc_frequency_khz;
@@ -1007,6 +1009,7 @@ restore_backend_variables(BackendParameters *param)
 	max_safe_fds = param->max_safe_fds;
 
 	MaxBackends = param->MaxBackends;
+	NBuffersGUCOriginal = param->NBuffersGUCOriginal;
 	num_pmchild_slots = param->num_pmchild_slots;
 
 	timing_tsc_frequency_khz = param->timing_tsc_frequency_khz;

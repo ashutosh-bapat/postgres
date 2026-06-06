@@ -210,6 +210,7 @@ enable_debug	= @enable_debug@
 enable_dtrace	= @enable_dtrace@
 enable_coverage	= @enable_coverage@
 enable_injection_points = @enable_injection_points@
+have_resizable_shmem = @have_resizable_shmem@
 enable_tap_tests	= @enable_tap_tests@
 
 python_includespec	= @python_includespec@

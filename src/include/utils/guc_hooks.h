@@ -180,4 +180,5 @@ extern void assign_synchronized_standby_slots(const char *newval, void *extra);
 extern bool check_log_min_messages(char **newval, void **extra, GucSource source);
 extern void assign_log_min_messages(const char *newval, void *extra);
 
+extern const char *show_shared_buffers(bool use_units);
 #endif							/* GUC_HOOKS_H */

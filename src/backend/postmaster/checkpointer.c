@@ -956,6 +956,18 @@ static void
 CheckpointerShmemRequest(void *arg)
 {
 	Size		size;
+	int			nbuffers = NBuffersGUC;
+
+#ifdef EXEC_BACKEND
+
+	/*
+	 * NBuffersGUC may have changed on reload, so use the original value of
+	 * NBuffersGUC to calculate the size of requests array when attaching from
+	 * a new EXEC'ed backend.
+	 */
+	if (IsUnderPostmaster)
+		nbuffers = NBuffersGUCOriginal;
+#endif
 
 	/*
 	 * The size of the requests[] array is arbitrarily set equal to the
@@ -964,7 +976,7 @@ CheckpointerShmemRequest(void *arg)
 	 * requests in the ring buffer.
 	 */
 	size = offsetof(CheckpointerShmemStruct, requests);
-	size = add_size(size, mul_size(Min(NBuffersGUC,
+	size = add_size(size, mul_size(Min(nbuffers,
 									   MAX_CHECKPOINT_REQUESTS),
 								   sizeof(CheckpointerRequest)));
 	ShmemRequestStruct(.name = "Checkpointer Data",

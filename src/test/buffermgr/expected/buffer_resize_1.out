@@ -1,0 +1,22 @@
+-- Test permissions on all platforms. Test buffer pool resizing and shared
+-- memory allocations on supported platforms.
+-- Non-superusers cannot invoke pg_resize_shared_buffers(), even on unsupported
+-- platforms.
+CREATE ROLE regress_buffer_resize_user;
+SET SESSION AUTHORIZATION regress_buffer_resize_user;
+SELECT pg_resize_shared_buffers();
+ERROR:  permission denied for function pg_resize_shared_buffers
+RESET SESSION AUTHORIZATION;
+-- A GRANT must not bypass the superuser check.
+GRANT EXECUTE ON FUNCTION pg_resize_shared_buffers() TO regress_buffer_resize_user;
+SET SESSION AUTHORIZATION regress_buffer_resize_user;
+SELECT pg_resize_shared_buffers();
+ERROR:  must be superuser to resize the shared buffer pool
+RESET SESSION AUTHORIZATION;
+REVOKE EXECUTE ON FUNCTION pg_resize_shared_buffers() FROM regress_buffer_resize_user;
+DROP ROLE regress_buffer_resize_user;
+SELECT current_setting('have_resizable_shmem') <> 'on' AS skip_test \gset
+\if :skip_test
+SELECT pg_resize_shared_buffers();
+ERROR:  resizing shared buffer pool is not supported on this platform
+\quit

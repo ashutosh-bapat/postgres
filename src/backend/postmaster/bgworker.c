@@ -24,6 +24,7 @@
 #include "postmaster/postmaster.h"
 #include "replication/logicallauncher.h"
 #include "replication/logicalworker.h"
+#include "storage/bufmgr.h"
 #include "storage/ipc.h"
 #include "storage/latch.h"
 #include "storage/lwlock.h"
@@ -865,10 +866,12 @@ BackgroundWorkerMain(const void *startup_data, size_t startup_data_len)
 	if (!(worker->bgw_flags & BGWORKER_BACKEND_DATABASE_CONNECTION))
 	{
 		/*
-		 * Prevent consuming interrupts between setting ProcSignalInit and
-		 * setting the initial local data checksum value.  If a barrier is
-		 * emitted, and absorbed, before local cached state is initialized the
-		 * state transition can be invalid.
+		 * Prevent consuming interrupts between ProcSignalInit() and the
+		 * initialization of state that is kept in sync with shared memory via
+		 * procsignal-based barriers (currently the data_checksum_version
+		 * cache and the local NBuffers/activeNBuffers cache).  If a barrier
+		 * is emitted, and absorbed, before that local cached state is
+		 * initialized the state transition can be invalid.
 		 */
 		HOLD_INTERRUPTS();
 
@@ -901,6 +904,16 @@ BackgroundWorkerMain(const void *startup_data, size_t startup_data_len)
 		 * protection change.
 		 */
 		ShmemProtectResizableStructs();
+
+		/*
+		 * Pick up the current buffer pool size, which might have been changed
+		 * by an online resize after the postmaster started or after this
+		 * process forked. This must run after ProcSignalInit() so as not to
+		 * miss a resize barrier, and after the protections are refreshed so
+		 * that it can safely access the resizable buffer manager structures,
+		 * if required.
+		 */
+		BufferManagerInitProc();
 
 		RESUME_INTERRUPTS();
 

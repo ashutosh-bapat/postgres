@@ -19,6 +19,7 @@
 #include "miscadmin.h"
 #include "pgstat.h"
 #include "postmaster/auxprocess.h"
+#include "storage/bufmgr.h"
 #include "storage/condition_variable.h"
 #include "storage/ipc.h"
 #include "storage/proc.h"
@@ -104,6 +105,15 @@ AuxiliaryProcessMainCommon(void)
 	 * ProcSignalInit() so as not to miss a barrier for protection change.
 	 */
 	ShmemProtectResizableStructs();
+
+	/*
+	 * Pick up the current buffer pool size, which might have been changed by
+	 * an online resize after the postmaster started or after this process
+	 * forked. This must run after ProcSignalInit() so as not to miss a resize
+	 * barrier, and after the protections are refreshed so that it can safely
+	 * access the resizable buffer manager structures, if required.
+	 */
+	BufferManagerInitProc();
 
 	RESUME_INTERRUPTS();
 
