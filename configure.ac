@@ -1932,6 +1932,26 @@ AC_CHECK_DECLS([MAP_NORESERVE], [], [], [#include <sys/mman.h>])
 AC_CHECK_DECLS([MADV_POPULATE_WRITE], [], [], [#include <sys/mman.h>])
 AC_CHECK_DECLS([MADV_REMOVE], [], [], [#include <sys/mman.h>])
 
+# Pass HAVE_RESIZABLE_SHMEM to TAP tests. Instead of computing it again we use
+# existing macro definition. Include CFLAGS because it can define EXEC_BACKEND,
+# which is used by the macro definition.
+AC_MSG_CHECKING([whether resizable shared memory is supported])
+ac_save_CPPFLAGS=$CPPFLAGS
+CPPFLAGS="$CPPFLAGS $CFLAGS"
+AC_PREPROC_IFELSE([AC_LANG_SOURCE([[
+#include "$srcdir/src/include/pg_config_manual.h"
+#ifdef HAVE_RESIZABLE_SHMEM
+pg_have_resizable_shmem
+#endif
+]])],
+[AS_IF([grep pg_have_resizable_shmem conftest.i >/dev/null],
+       [have_resizable_shmem=yes],
+       [have_resizable_shmem=no])],
+[AC_MSG_ERROR([could not determine resizable shared memory support])])
+CPPFLAGS=$ac_save_CPPFLAGS
+AC_MSG_RESULT([$have_resizable_shmem])
+AC_SUBST(have_resizable_shmem)
+
 AC_REPLACE_FUNCS(m4_normalize([
 	explicit_bzero
 	getopt

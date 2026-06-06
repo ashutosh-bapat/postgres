@@ -42,6 +42,7 @@
 #include "postmaster/autovacuum.h"
 #include "replication/slotsync.h"
 #include "replication/syncrep.h"
+#include "storage/bufmgr.h"
 #include "storage/condition_variable.h"
 #include "storage/ipc.h"
 #include "storage/lmgr.h"
@@ -588,6 +589,28 @@ InitProcess(void)
 	 * the reasons mentioned there.
 	 */
 	ShmemReprotectResizableStructs();
+
+#ifndef EXEC_BACKEND
+
+	/*
+	 * Pick up the current buffer pool size from shared memory. Fork'ed
+	 * backends would otherwise inherit the postmaster's potentially stale
+	 * values. EXEC_BACKEND children do this via the buffer manager attach
+	 * callback above.
+	 *
+	 * Processes which call InitPostgres() do this again after
+	 * ProcSignalInit() for the reasons specified there.  But background
+	 * workers that only access shared memory never call InitPostgres(), so
+	 * this is the only place where they pick up the buffer pool size.
+	 *
+	 * TODO: Such background workers do not participate in ProcSignal barriers
+	 * either, so their buffer pool size goes stale once the buffer pool is
+	 * resized.  Make every background worker with shared memory access
+	 * participate in ProcSignal barriers and refresh the buffer pool size
+	 * after ProcSignalInit(), and then remove this call.
+	 */
+	BufferManagerInitProc();
+#endif
 }
 
 /*

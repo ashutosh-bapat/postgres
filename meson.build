@@ -3576,6 +3576,26 @@ generated_sources_ac = {}
 
 subdir('src/include')
 
+# Pass HAVE_RESIZABLE_SHMEM to TAP tests. Instead of computing it again we use
+# the existing macro definition. Include the compiler flags because they can
+# define EXEC_BACKEND, which is used by the macro definition. Using fs.read()
+# registers a configuration dependency on pg_config_manual.h.
+have_resizable_shmem = cc.get_define('PG_TEST_HAVE_RESIZABLE_SHMEM',
+  prefix: '#include "@0@"\n'.format(meson.project_build_root() / 'src/include/pg_config.h') +
+    fs.read('src/include/pg_config_manual.h') + '''
+#ifdef HAVE_RESIZABLE_SHMEM
+#define PG_TEST_HAVE_RESIZABLE_SHMEM yes
+#else
+#define PG_TEST_HAVE_RESIZABLE_SHMEM no
+#endif
+''',
+  args: test_c_args,
+  include_directories: postgres_inc,
+)
+if have_resizable_shmem not in ['yes', 'no']
+  error('could not determine resizable shared memory support for TAP tests')
+endif
+
 subdir('config')
 
 # Then through src/port and src/common, as most other things depend on them
