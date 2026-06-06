@@ -379,6 +379,8 @@ BootstrapModeMain(int argc, char *argv[], bool check_only)
 
 	InitializeFastPathLocks();
 
+	InitializeMaxNBuffers();
+
 	ShmemCallRequestCallbacks();
 	subsegments = PlanShmemLayout();
 	CreateSharedMemoryAndSemaphores(subsegments);
