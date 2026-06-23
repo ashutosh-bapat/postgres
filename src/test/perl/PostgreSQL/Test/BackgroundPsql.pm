@@ -177,6 +177,39 @@ sub wait_connect
 
 =pod
 
+=item $session->backend_pid()
+
+Return the PID of the backend serving this session, caching it on the first
+call. The first call must be made while the session is connected and idle.
+Once cached, the PID can also be read while a query is blocked or after the
+backend has exited. C<finish> and C<reconnect_and_clear> invalidate the cache.
+
+=cut
+
+sub backend_pid
+{
+	my ($self) = @_;
+
+	return $self->{backend_pid} if defined $self->{backend_pid};
+
+	# \gset captures the PID without invoking the pager; \echo prints it
+	# without paging. Match the marker followed by a numeric PID to distinguish
+	# the result from interactive prompts and echoed commands, which contain
+	# the unexpanded variable name.
+	my $output = $self->query_safe(
+		q(SELECT pg_backend_pid() AS pid \gset _background_psql_) . "\n"
+		  . q(\echo background_psql: BACKEND_PID :_background_psql_pid) . "\n"
+		  . q(\unset _background_psql_pid),
+		verbose => 0);
+	$output =~ /^background_psql: BACKEND_PID ([1-9][0-9]*)\r?$/m
+	  or die "could not read backend PID from psql output: $output";
+
+	$self->{backend_pid} = $1;
+	return $self->{backend_pid};
+}
+
+=pod
+
 =item $session->quit
 
 Close the session and clean up resources. Each test run must be closed with
@@ -189,6 +222,25 @@ sub quit
 	my ($self) = @_;
 
 	$self->{stdin} .= "\\q\n";
+
+	return $self->finish;
+}
+
+=pod
+
+=item $session->finish
+
+Reap the underlying IPC::Run handle without sending \q.  Intended for
+sessions whose psql process has already exited (e.g. after the server
+terminated the backend or the client connection was killed).
+
+=cut
+
+sub finish
+{
+	my ($self) = @_;
+
+	$self->{backend_pid} = undef;
 
 	return $self->{run}->finish;
 }
@@ -212,7 +264,7 @@ sub reconnect_and_clear
 	{
 		$self->{stdin} .= "\\q\n";
 	}
-	$self->{run}->finish;
+	$self->finish;
 
 	# restart
 	$self->{run}->run();
