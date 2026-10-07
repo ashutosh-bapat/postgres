@@ -893,6 +893,15 @@ BackgroundWorkerMain(const void *startup_data, size_t startup_data_len)
 		 */
 		InitLocalDataChecksumState();
 
+		/*
+		 * Apply protections for resizable shmem structures according to their
+		 * latest sizes. They are inherited from the postmaster as
+		 * inaccessible, so that any access before this point faults. This
+		 * must run after ProcSignalInit() so as not to miss a barrier for
+		 * protection change.
+		 */
+		ShmemProtectResizableStructs();
+
 		RESUME_INTERRUPTS();
 
 		/*

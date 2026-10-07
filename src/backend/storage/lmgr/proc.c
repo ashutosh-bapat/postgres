@@ -170,10 +170,16 @@ ProcGlobalShmemRequest(void *arg)
 					   .ptr = &AllProcsShmemPtr,
 		);
 
+	/*
+	 * The size of the Fast-Path Lock Array is calculated only in the
+	 * postmaster; other backends just attach to what the postmaster already
+	 * created.
+	 */
 	if (!IsUnderPostmaster)
 		size = FastPathLockArrayShmemSize = CalculateFastPathLockShmemSize();
 	else
 		size = SHMEM_ATTACH_UNKNOWN_SIZE;
+
 	ShmemRequestStruct(.name = "Fast-Path Lock Array",
 					   .size = size,
 					   .ptr = &FastPathLockArrayShmemPtr,
