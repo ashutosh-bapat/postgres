@@ -82,6 +82,15 @@ my $historyfile = "${PostgreSQL::Test::Utils::log_path}/010_psql_history.txt";
 my $h = $node->interactive_psql('postgres', history_file => $historyfile);
 $h->set_query_timer_restart();
 
+$h->query_until(qr/postgres=# /, "\\pset pager always\n");
+my $backend_pid = $h->backend_pid;
+is( $node->safe_psql(
+		'postgres',
+		"SELECT count(*) FROM pg_stat_activity WHERE pid = $backend_pid"),
+	'1',
+	'interactive backend_pid works with the pager forced on');
+$h->query_until(qr/postgres=# /, "\\pset pager on\n");
+
 # Simple test case: type something and see if psql responds as expected
 sub check_completion
 {

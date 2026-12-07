@@ -120,7 +120,7 @@ sub test_fault_beyond_size
 
 		# Session to detect a server restart after crash
 		my $sentinel = $node->background_psql('postgres');
-		my $sentinel_pid = $sentinel->{backend_pid};
+		my $sentinel_pid = $sentinel->backend_pid;
 
 		$session->query_until(
 			qr/checking protected access/, qq{
@@ -218,7 +218,7 @@ sub test_allocation_failure
 		$node->reload;
 
 		my $sentinel = $node->background_psql('postgres');
-		my $sentinel_pid = $sentinel->{backend_pid};
+		my $sentinel_pid = $sentinel->backend_pid;
 
 		$session->query_until(
 			qr/checking rollback protection/, qq{

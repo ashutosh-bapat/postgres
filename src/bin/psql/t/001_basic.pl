@@ -72,6 +72,24 @@ max_wal_senders = 4
 });
 $node->start;
 
+my $session = $node->background_psql(
+	'postgres',
+	connstr => $node->connstr('postgres')
+	  . ' application_name=backend_pid_test');
+is( $node->safe_psql(
+		'postgres',
+		q(SELECT query FROM pg_stat_activity
+		  WHERE application_name = 'backend_pid_test')),
+	'',
+	'background psql does not query backend metadata at startup');
+my $backend_pid = $session->backend_pid;
+is($backend_pid, $session->query_safe('SELECT pg_backend_pid()'),
+	'backend_pid returns the PID of its session');
+$node->safe_psql('postgres', "SELECT pg_terminate_backend($backend_pid, 5000)");
+is($session->backend_pid, $backend_pid,
+	'backend_pid returns the cached PID after the backend exits');
+$session->finish;
+
 psql_like($node, '\copyright', qr/Copyright/, '\copyright');
 psql_like($node, '\help', qr/ALTER/, '\help without arguments');
 psql_like($node, '\help SELECT', qr/SELECT/, '\help with argument');

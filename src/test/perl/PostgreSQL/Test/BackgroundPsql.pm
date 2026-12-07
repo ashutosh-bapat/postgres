@@ -174,14 +174,36 @@ sub wait_connect
 	$self->{stderr} = '';
 
 	die "psql startup timed out" if $self->{timeout}->is_expired;
+}
 
-	# Many tests which use background psql sessions also fetch the pid of the
-	# backend process, so we capture it here. The Callers that need the pid
-	# after a blocking query or after the backend has died can read it from
-	# $self->{backend_pid}.
-	my $pid = $self->query('SELECT pg_backend_pid()', verbose => 0);
-	chomp $pid;
-	$self->{backend_pid} = $pid;
+=pod
+
+=item $session->backend_pid()
+
+Return the PID of the backend serving this session, caching it on the first
+call. The first call must be made while the session is connected and idle.
+Once cached, the PID can also be read while a query is blocked or after the
+backend has exited. C<finish> and C<reconnect_and_clear> invalidate the cache.
+
+=cut
+
+sub backend_pid
+{
+	my ($self) = @_;
+
+	return $self->{backend_pid} if defined $self->{backend_pid};
+
+	# \gset avoids the pager, including in interactive sessions.
+	my $output = $self->query_safe(
+		q(SELECT pg_backend_pid() AS pid \gset background_psql_) . "\n"
+		  . q(\echo background_psql: BACKEND_PID :background_psql_pid) . "\n"
+		  . q(\unset background_psql_pid),
+		verbose => 0);
+	$output =~ /^background_psql: BACKEND_PID ([1-9][0-9]*)\r?$/m
+	  or die "could not read backend PID from psql output: $output";
+
+	$self->{backend_pid} = $1;
+	return $self->{backend_pid};
 }
 
 =pod

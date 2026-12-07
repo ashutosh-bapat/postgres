@@ -60,6 +60,7 @@ sub start_resize_session
 	$node->safe_psql('postgres', "SELECT pg_reload_conf()");
 
 	my $session = $node->background_psql('postgres', on_error_stop => 0);
+	my $resize_pid = $session->backend_pid;
 
 	my $injection_action;
 	if (defined $injection_point)
@@ -85,7 +86,6 @@ sub start_resize_session
 	# point.
 	if (defined $injection_point && $injection_action eq 'wait')
 	{
-		my $resize_pid = $session->{backend_pid};
 		$node->poll_query_until('postgres',
 			"SELECT wait_event = '$injection_point' FROM pg_stat_activity WHERE pid = $resize_pid"
 		  )
@@ -105,6 +105,7 @@ sub start_peer_session_with_injection_point
 	my ($injection_point, $action) = @_;
 
 	my $session = $node->background_psql('postgres', on_error_stop => 0);
+	my $peer_pid = $session->backend_pid;
 
 	$session->query_safe('SELECT injection_points_set_local()', verbose => 0);
 	$session->query_safe(
@@ -117,7 +118,6 @@ sub start_peer_session_with_injection_point
 			SELECT pg_sleep(60);
 		));
 
-	my $peer_pid = $session->{backend_pid};
 	$node->poll_query_until('postgres',
 		"SELECT wait_event = 'PgSleep' FROM pg_stat_activity WHERE pid = $peer_pid"
 	) or die "timed out waiting for peer $peer_pid to enter pg_sleep";
@@ -156,12 +156,12 @@ sub interrupt_resize_session
 	if ($mode eq 'terminate')
 	{
 		$node->safe_psql('postgres',
-			"SELECT pg_terminate_backend(" . $session->{backend_pid} . ")");
+			"SELECT pg_terminate_backend(" . $session->backend_pid . ")");
 	}
 	elsif ($mode eq 'cancel')
 	{
 		$node->safe_psql('postgres',
-			"SELECT pg_cancel_backend(" . $session->{backend_pid} . ")");
+			"SELECT pg_cancel_backend(" . $session->backend_pid . ")");
 	}
 	elsif ($mode eq 'disconnect')
 	{
@@ -206,8 +206,8 @@ sub check_interrupted_resize
 		$injection_point, $orig_nbuffers, $target_nbuffers, $test_label)
 	  = @_;
 
-	my $resize_pid = $resize_session->{backend_pid};
-	my $sentinel_pid = $sentinel_session->{backend_pid};
+	my $resize_pid = $resize_session->backend_pid;
+	my $sentinel_pid = $sentinel_session->backend_pid;
 
 	# Wait until the resize backend is no longer running the resize query.
 	$node->poll_query_until('postgres',
@@ -318,7 +318,7 @@ sub test_concurrent_resize_at_injection_point
 
 	my $session = start_resize_session($target_nbuffers, 'concurrent_resize',
 		$injection_point);
-	my $resize_pid = $session->{backend_pid};
+	my $resize_pid = $session->backend_pid;
 
 	is( $node->safe_psql(
 			'postgres',
@@ -418,6 +418,7 @@ sub test_interrupt_resize_at_injection_point
 	# interrupted.
 	my $sentinel_session =
 	  $node->background_psql('postgres', on_error_stop => 0);
+	$sentinel_session->backend_pid;
 
 	my $resize_session =
 	  start_resize_session($target_nbuffers, $mode, $injection_point);
@@ -489,7 +490,7 @@ sub test_error_in_barrier_handler_at_injection_point
 
 	my $peer_session =
 	  start_peer_session_with_injection_point($injection_point, 'error');
-	my $peer_pid = $peer_session->{backend_pid};
+	my $peer_pid = $peer_session->backend_pid;
 
 	my $log_offset = -s $node->logfile;
 
@@ -604,14 +605,15 @@ sub test_fault_resize_waiting_barrier
 
 	my $peer_session =
 	  start_peer_session_with_injection_point($injection_point, 'wait');
-	my $peer_pid = $peer_session->{backend_pid};
+	my $peer_pid = $peer_session->backend_pid;
 
 	# Sentinel session to detect a postmaster restart.
 	my $sentinel_session =
 	  $node->background_psql('postgres', on_error_stop => 0);
+	$sentinel_session->backend_pid;
 
 	my $resize_session = start_resize_session($target_nbuffers, $mode);
-	my $resize_pid = $resize_session->{backend_pid};
+	my $resize_pid = $resize_session->backend_pid;
 
 	# Wait for the peer to reach the injection point. At this point the resize
 	# backend should be blocked in WaitForProcSignalBarrier.
@@ -750,7 +752,7 @@ sub test_server_restart_smart_during_resize_at_injection_point
 	my $resize_session =
 	  start_resize_session($target_nbuffers, 'server_restart',
 		$injection_point);
-	my $resize_pid = $resize_session->{backend_pid};
+	my $resize_pid = $resize_session->backend_pid;
 
 	# Open another session which can be used to wakeup the resize backend.
 	my $control_session =
