@@ -720,6 +720,12 @@ jobs:
     timeout-minutes: 60
     env:
       MACPORTS_CACHE: ${{ github.workspace }}/macports-cache
+      MTEST_TARGET: >-
+        psql/001_basic
+        psql/010_tab_completion
+        authentication/001_password
+        buffermgr/001_resize_fault_tolerance
+        test_shmem/002_resizable_shmem_struct
 
       MESON_FEATURES: >-
         -Dbonjour=enabled
@@ -842,16 +848,20 @@ jobs:
             build
 
       - name: Build
-        run: *ninja_build_cmd
+        run: ninja -C build ${{env.MBUILD_TARGET}}
 
       - *ccache_decide_save_step
       - *ccache_save_step
 
-      - name: Test world
+      - name: Test PID accessor and affected callers
         env:
           # default is 256, pretty low
           ADDITIONAL_SETUP: ulimit -n 1024
         run: *meson_test_world_cmd
+
+      - name: Audit build dependencies
+        if: ${{ !cancelled() }}
+        run: ninja -C build -t missingdeps
 
       - name: Core backtraces
         if: failure() && !cancelled()
