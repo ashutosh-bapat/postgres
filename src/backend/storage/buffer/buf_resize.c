@@ -36,6 +36,26 @@
 
 static volatile sig_atomic_t safe_exit = true;
 
+/*
+ * Helper functions to delay acknowledging PROCSIGNAL_BARRIER_BUFFER_POOL_SIZE
+ * (to ensure a stable NBuffers).
+ */
+static bool hold_buffer_pool_size_barrier = false;
+
+void
+HoldBufferPoolSizeBarrier(void)
+{
+	Assert(!hold_buffer_pool_size_barrier);
+	hold_buffer_pool_size_barrier = true;
+}
+
+void
+ResumeBufferPoolSizeBarrier(void)
+{
+	Assert(hold_buffer_pool_size_barrier);
+	hold_buffer_pool_size_barrier = false;
+}
+
 #ifdef HAVE_RESIZABLE_SHMEM
 static bool resize_shared_buffers_internal(void);
 static void buf_resize_shmem_exit(int code, Datum arg);
@@ -518,6 +538,10 @@ ProcessBarrierBufferPoolResize(void)
 bool
 ProcessBarrierBufferPoolSize(void)
 {
+	/* Keep NBuffers stable if needed. */
+	if (hold_buffer_pool_size_barrier)
+		return false;
+
 	elog(DEBUG2, "processing barrier to establish new size of the buffer pool to %d", pg_atomic_read_u32(&BufferControl->currentNBuffers));
 
 	INJECTION_POINT("pgrsb-handle-buffer-pool-size-barrier", NULL);

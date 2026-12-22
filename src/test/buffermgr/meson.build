@@ -28,6 +28,7 @@ tests += {
       't/005_resize_unsupported.pl',
       't/006_autoprewarm_resize.pl',
       't/007_checkpoint_shrink.pl',
+      't/008_os_pages_resize.pl',
       't/010_stress_resize_buffer.pl',
       't/011_stress_drop_relation_buffers.pl',
       't/012_stress_drop_database_buffers.pl',

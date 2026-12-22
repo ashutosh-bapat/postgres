@@ -15,6 +15,7 @@
 #include "port/pg_numa.h"
 #include "storage/buf_internals.h"
 #include "storage/bufmgr.h"
+#include "utils/injection_point.h"
 #include "utils/rel.h"
 #include "utils/tuplestore.h"
 
@@ -293,13 +294,6 @@ pg_buffercache_os_pages_internal(FunctionCallInfo fcinfo, bool include_numa)
 	HeapTuple	tuple;
 	Datum		result;
 
-	/*
-	 * TODO: This allocates memory using NBuffers which may change while this
-	 * function is executed. We need to change this function so that it
-	 * doesn't rely on NBuffers being static throughout the execution of this
-	 * function.
-	 */
-
 	if (SRF_IS_FIRSTCALL())
 	{
 		int			i,
@@ -317,199 +311,222 @@ pg_buffercache_os_pages_internal(FunctionCallInfo fcinfo, bool include_numa)
 			elog(ERROR, "libnuma initialization failed or NUMA is not supported on this platform");
 
 		/*
-		 * The database block size and OS memory page size are unlikely to be
-		 * the same. The block size is 1-32KB, the memory page size depends on
-		 * platform. On x86 it's usually 4KB, on ARM it's 4KB or 64KB, but
-		 * there are also features like THP etc. Moreover, we don't quite know
-		 * how the pages and buffers "align" in memory - the buffers may be
-		 * shifted in some way, using more memory pages than necessary.
-		 *
-		 * So we need to be careful about mapping buffers to memory pages. We
-		 * calculate the maximum number of pages a buffer might use, so that
-		 * we allocate enough space for the entries. And then we count the
-		 * actual number of entries as we scan the buffers.
-		 *
-		 * This information is needed before calling move_pages() for NUMA
-		 * node id inquiry.
+		 * Keep the buffer pool size and mappings stable while sizing and
+		 * filling the result array.
 		 */
-		os_page_size = pg_get_shmem_pagesize();
-
-		/*
-		 * The pages and block size is expected to be 2^k, so one divides the
-		 * other (we don't know in which direction). This does not say
-		 * anything about relative alignment of pages/buffers.
-		 */
-		Assert((os_page_size % BLCKSZ == 0) || (BLCKSZ % os_page_size == 0));
-
-		if (include_numa)
+		HoldBufferPoolSizeBarrier();
+		PG_TRY();
 		{
-			void	  **os_page_ptrs = NULL;
+			/*
+			 * The database block size and OS memory page size are unlikely to
+			 * be the same. The block size is 1-32KB, the memory page size
+			 * depends on platform. On x86 it's usually 4KB, on ARM it's 4KB
+			 * or 64KB, but there are also features like THP etc. Moreover, we
+			 * don't quite know how the pages and buffers "align" in memory -
+			 * the buffers may be shifted in some way, using more memory pages
+			 * than necessary.
+			 *
+			 * So we need to be careful about mapping buffers to memory pages.
+			 * We calculate the maximum number of pages a buffer might use, so
+			 * that we allocate enough space for the entries. And then we
+			 * count the actual number of entries as we scan the buffers.
+			 *
+			 * This information is needed before calling move_pages() for NUMA
+			 * node id inquiry.
+			 */
+			os_page_size = pg_get_shmem_pagesize();
 
 			/*
-			 * How many addresses we are going to query?  Simply get the page
-			 * for the first buffer, and first page after the last buffer, and
-			 * count the pages from that.
+			 * The pages and block size is expected to be 2^k, so one divides
+			 * the other (we don't know in which direction). This does not say
+			 * anything about relative alignment of pages/buffers.
 			 */
-			startptr = (char *) TYPEALIGN_DOWN(os_page_size,
-											   BufferGetBlock(1));
-			endptr = (char *) TYPEALIGN(os_page_size,
-										(char *) BufferGetBlock(NBuffers) + BLCKSZ);
-			os_page_count = (endptr - startptr) / os_page_size;
+			Assert((os_page_size % BLCKSZ == 0) || (BLCKSZ % os_page_size == 0));
 
-			/* Used to determine the NUMA node for all OS pages at once */
-			os_page_ptrs = palloc0_array(void *, os_page_count);
-			os_page_status = palloc_array(int, os_page_count);
+			if (include_numa)
+			{
+				void	  **os_page_ptrs = NULL;
+
+				/*
+				 * How many addresses we are going to query?  Simply get the
+				 * page for the first buffer, and first page after the last
+				 * buffer, and count the pages from that.
+				 */
+				startptr = (char *) TYPEALIGN_DOWN(os_page_size,
+												   BufferGetBlock(1));
+				endptr = (char *) TYPEALIGN(os_page_size,
+											(char *) BufferGetBlock(NBuffers) + BLCKSZ);
+				os_page_count = (endptr - startptr) / os_page_size;
+
+				/* Used to determine the NUMA node for all OS pages at once */
+				os_page_ptrs = palloc0_array(void *, os_page_count);
+				os_page_status = palloc_array(int, os_page_count);
+
+				/*
+				 * Fill pointers for all the memory pages.  This loop stores
+				 * and touches (if needed) addresses into os_page_ptrs[] as
+				 * input to one big move_pages(2) inquiry system call, as done
+				 * in pg_numa_query_pages().
+				 */
+				idx = 0;
+				for (char *ptr = startptr; ptr < endptr; ptr += os_page_size)
+				{
+					os_page_ptrs[idx++] = ptr;
+
+					/*
+					 * Only need to touch memory once per backend process
+					 * lifetime
+					 */
+					if (firstNumaTouch)
+						pg_numa_touch_mem_if_required(ptr);
+				}
+
+				Assert(idx == os_page_count);
+
+				elog(DEBUG1, "NUMA: NBuffers=%d os_page_count=" UINT64_FORMAT " "
+					 "os_page_size=%zu", NBuffers, os_page_count, os_page_size);
+
+				/*
+				 * If we ever get 0xff back from kernel inquiry, then we
+				 * probably have bug in our buffers to OS page mapping code
+				 * here.
+				 */
+				memset(os_page_status, 0xff, sizeof(int) * os_page_count);
+
+				/* Query NUMA status for all the pointers */
+				if (pg_numa_query_pages(0, os_page_count, os_page_ptrs, os_page_status) == -1)
+					elog(ERROR, "failed NUMA pages inquiry: %m");
+			}
+
+			/* Initialize the multi-call context, load entries about buffers */
+
+			funcctx = SRF_FIRSTCALL_INIT();
+
+			/* Switch context when allocating stuff to be used in later calls */
+			oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
+
+			/* Create a user function context for cross-call persistence */
+			fctx = palloc_object(BufferCacheOsPagesContext);
+
+			if (get_call_result_type(fcinfo, NULL, &expected_tupledesc) != TYPEFUNC_COMPOSITE)
+				elog(ERROR, "return type must be a row type");
+
+			if (expected_tupledesc->natts != NUM_BUFFERCACHE_OS_PAGES_ELEM)
+				elog(ERROR, "incorrect number of output arguments");
+
+			/* Construct a tuple descriptor for the result rows. */
+			tupledesc = CreateTemplateTupleDesc(expected_tupledesc->natts);
+			TupleDescInitEntry(tupledesc, (AttrNumber) 1, "bufferid",
+							   INT4OID, -1, 0);
+			TupleDescInitEntry(tupledesc, (AttrNumber) 2, "os_page_num",
+							   INT8OID, -1, 0);
+			TupleDescInitEntry(tupledesc, (AttrNumber) 3, "numa_node",
+							   INT4OID, -1, 0);
+
+			TupleDescFinalize(tupledesc);
+			fctx->tupdesc = BlessTupleDesc(tupledesc);
+			fctx->include_numa = include_numa;
 
 			/*
-			 * Fill pointers for all the memory pages.  This loop stores and
-			 * touches (if needed) addresses into os_page_ptrs[] as input to
-			 * one big move_pages(2) inquiry system call, as done in
-			 * pg_numa_query_pages().
+			 * Each buffer needs at least one entry, but it might be offset in
+			 * some way, and use one extra entry. So we allocate space for the
+			 * maximum number of entries we might need, and then count the
+			 * exact number as we're walking buffers. That way we can do it in
+			 * one pass, without reallocating memory.
 			 */
+			pages_per_buffer = Max(1, BLCKSZ / os_page_size) + 1;
+			max_entries = NBuffers * pages_per_buffer;
+
+			/* Allocate entries for BufferCacheOsPagesRec records. */
+			fctx->record = (BufferCacheOsPagesRec *)
+				MemoryContextAllocHuge(CurrentMemoryContext,
+									   sizeof(BufferCacheOsPagesRec) * max_entries);
+
+			/* Return to original context when allocating transient memory */
+			MemoryContextSwitchTo(oldcontext);
+
+			INJECTION_POINT("pg-buffercache-os-pages-before-scan", NULL);
+
+			if (include_numa && firstNumaTouch)
+				elog(DEBUG1, "NUMA: page-faulting the buffercache for proper NUMA readouts");
+
+			/*
+			 * Scan through all the buffers, saving the relevant fields in the
+			 * fctx->record structure.
+			 *
+			 * We don't hold the partition locks, so we don't get a consistent
+			 * snapshot across all buffers, but we do grab the buffer header
+			 * locks, so the information of each buffer is self-consistent.
+			 */
+			startptr = (char *) TYPEALIGN_DOWN(os_page_size, (char *) BufferGetBlock(1));
 			idx = 0;
-			for (char *ptr = startptr; ptr < endptr; ptr += os_page_size)
+			for (i = 0; i < NBuffers; i++)
 			{
-				os_page_ptrs[idx++] = ptr;
+				char	   *buffptr = (char *) BufferGetBlock(i + 1);
+				BufferDesc *bufHdr;
+				uint32		bufferid;
+				int32		page_num;
+				char	   *startptr_buff,
+						   *endptr_buff;
 
-				/* Only need to touch memory once per backend process lifetime */
-				if (firstNumaTouch)
-					pg_numa_touch_mem_if_required(ptr);
+				bufHdr = GetBufferDescriptor(i);
+
+				/* Lock each buffer header before inspecting. */
+				LockBufHdr(bufHdr);
+				bufferid = BufferDescriptorGetBuffer(bufHdr);
+				UnlockBufHdr(bufHdr);
+
+				/* start of the first page of this buffer */
+				startptr_buff = (char *) TYPEALIGN_DOWN(os_page_size, buffptr);
+
+				/* end of the buffer (no need to align to memory page) */
+				endptr_buff = buffptr + BLCKSZ;
+
+				Assert(startptr_buff < endptr_buff);
+
+				/* calculate ID of the first page for this buffer */
+				page_num = (startptr_buff - startptr) / os_page_size;
+
+				/* Add an entry for each OS page overlapping with this buffer. */
+				for (char *ptr = startptr_buff; ptr < endptr_buff; ptr += os_page_size)
+				{
+					fctx->record[idx].bufferid = bufferid;
+					fctx->record[idx].page_num = page_num;
+					fctx->record[idx].numa_node = include_numa ? os_page_status[page_num] : -1;
+
+					/* advance to the next entry/page */
+					++idx;
+					++page_num;
+				}
+
+				/*
+				 * Check for interrupts here, at the end of the loop, so that
+				 * the buffer index i remains valid till the next iteration.
+				 */
+				CHECK_FOR_INTERRUPTS();
 			}
 
-			Assert(idx == os_page_count);
+			Assert(idx <= max_entries);
 
-			elog(DEBUG1, "NUMA: NBuffers=%d os_page_count=" UINT64_FORMAT " "
-				 "os_page_size=%zu", NBuffers, os_page_count, os_page_size);
+			if (include_numa)
+				Assert(idx >= os_page_count);
+
+			/* Set max calls and remember the user function context. */
+			funcctx->max_calls = idx;
+			funcctx->user_fctx = fctx;
 
 			/*
-			 * If we ever get 0xff back from kernel inquiry, then we probably
-			 * have bug in our buffers to OS page mapping code here.
+			 * Remember this backend touched the pages (only relevant for
+			 * NUMA)
 			 */
-			memset(os_page_status, 0xff, sizeof(int) * os_page_count);
-
-			/* Query NUMA status for all the pointers */
-			if (pg_numa_query_pages(0, os_page_count, os_page_ptrs, os_page_status) == -1)
-				elog(ERROR, "failed NUMA pages inquiry: %m");
+			if (include_numa)
+				firstNumaTouch = false;
 		}
-
-		/* Initialize the multi-call context, load entries about buffers */
-
-		funcctx = SRF_FIRSTCALL_INIT();
-
-		/* Switch context when allocating stuff to be used in later calls */
-		oldcontext = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
-
-		/* Create a user function context for cross-call persistence */
-		fctx = palloc_object(BufferCacheOsPagesContext);
-
-		if (get_call_result_type(fcinfo, NULL, &expected_tupledesc) != TYPEFUNC_COMPOSITE)
-			elog(ERROR, "return type must be a row type");
-
-		if (expected_tupledesc->natts != NUM_BUFFERCACHE_OS_PAGES_ELEM)
-			elog(ERROR, "incorrect number of output arguments");
-
-		/* Construct a tuple descriptor for the result rows. */
-		tupledesc = CreateTemplateTupleDesc(expected_tupledesc->natts);
-		TupleDescInitEntry(tupledesc, (AttrNumber) 1, "bufferid",
-						   INT4OID, -1, 0);
-		TupleDescInitEntry(tupledesc, (AttrNumber) 2, "os_page_num",
-						   INT8OID, -1, 0);
-		TupleDescInitEntry(tupledesc, (AttrNumber) 3, "numa_node",
-						   INT4OID, -1, 0);
-
-		TupleDescFinalize(tupledesc);
-		fctx->tupdesc = BlessTupleDesc(tupledesc);
-		fctx->include_numa = include_numa;
-
-		/*
-		 * Each buffer needs at least one entry, but it might be offset in
-		 * some way, and use one extra entry. So we allocate space for the
-		 * maximum number of entries we might need, and then count the exact
-		 * number as we're walking buffers. That way we can do it in one pass,
-		 * without reallocating memory.
-		 */
-		pages_per_buffer = Max(1, BLCKSZ / os_page_size) + 1;
-		max_entries = NBuffers * pages_per_buffer;
-
-		/* Allocate entries for BufferCacheOsPagesRec records. */
-		fctx->record = (BufferCacheOsPagesRec *)
-			MemoryContextAllocHuge(CurrentMemoryContext,
-								   sizeof(BufferCacheOsPagesRec) * max_entries);
-
-		/* Return to original context when allocating transient memory */
-		MemoryContextSwitchTo(oldcontext);
-
-		if (include_numa && firstNumaTouch)
-			elog(DEBUG1, "NUMA: page-faulting the buffercache for proper NUMA readouts");
-
-		/*
-		 * Scan through all the buffers, saving the relevant fields in the
-		 * fctx->record structure.
-		 *
-		 * We don't hold the partition locks, so we don't get a consistent
-		 * snapshot across all buffers, but we do grab the buffer header
-		 * locks, so the information of each buffer is self-consistent.
-		 */
-		startptr = (char *) TYPEALIGN_DOWN(os_page_size, (char *) BufferGetBlock(1));
-		idx = 0;
-		for (i = 0; i < NBuffers; i++)
+		PG_FINALLY();
 		{
-			char	   *buffptr = (char *) BufferGetBlock(i + 1);
-			BufferDesc *bufHdr;
-			uint32		bufferid;
-			int32		page_num;
-			char	   *startptr_buff,
-					   *endptr_buff;
-
-			bufHdr = GetBufferDescriptor(i);
-
-			/* Lock each buffer header before inspecting. */
-			LockBufHdr(bufHdr);
-			bufferid = BufferDescriptorGetBuffer(bufHdr);
-			UnlockBufHdr(bufHdr);
-
-			/* start of the first page of this buffer */
-			startptr_buff = (char *) TYPEALIGN_DOWN(os_page_size, buffptr);
-
-			/* end of the buffer (no need to align to memory page) */
-			endptr_buff = buffptr + BLCKSZ;
-
-			Assert(startptr_buff < endptr_buff);
-
-			/* calculate ID of the first page for this buffer */
-			page_num = (startptr_buff - startptr) / os_page_size;
-
-			/* Add an entry for each OS page overlapping with this buffer. */
-			for (char *ptr = startptr_buff; ptr < endptr_buff; ptr += os_page_size)
-			{
-				fctx->record[idx].bufferid = bufferid;
-				fctx->record[idx].page_num = page_num;
-				fctx->record[idx].numa_node = include_numa ? os_page_status[page_num] : -1;
-
-				/* advance to the next entry/page */
-				++idx;
-				++page_num;
-			}
-
-			/*
-			 * Check for interrupts here, at the end of the loop, so that the
-			 * buffer index i remains valid till the next iteration.
-			 */
-			CHECK_FOR_INTERRUPTS();
+			ResumeBufferPoolSizeBarrier();
 		}
-
-		Assert(idx <= max_entries);
-
-		if (include_numa)
-			Assert(idx >= os_page_count);
-
-		/* Set max calls and remember the user function context. */
-		funcctx->max_calls = idx;
-		funcctx->user_fctx = fctx;
-
-		/* Remember this backend touched the pages (only relevant for NUMA) */
-		if (include_numa)
-			firstNumaTouch = false;
+		PG_END_TRY();
 	}
 
 	funcctx = SRF_PERCALL_SETUP();

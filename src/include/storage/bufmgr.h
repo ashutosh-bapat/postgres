@@ -492,5 +492,7 @@ extern Datum pg_resize_shared_buffers(PG_FUNCTION_ARGS);
 extern bool ProcessBarrierNewBufferAlloc(void);
 extern bool ProcessBarrierBufferPoolResize(void);
 extern bool ProcessBarrierBufferPoolSize(void);
+extern void HoldBufferPoolSizeBarrier(void);
+extern void ResumeBufferPoolSizeBarrier(void);
 
 #endif							/* BUFMGR_H */

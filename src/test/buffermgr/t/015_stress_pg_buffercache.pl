@@ -7,9 +7,6 @@
 # pg_buffercache_mark_dirty_* are excluded because they might cause failures
 # unrelated to the test.
 #
-# TODO: This test fails because pg_buffercache_os_pages_internal() expects the
-# buffer pool size to be constant. Fix is on the way.
-
 use strict;
 use warnings;
 use FindBin;
